@@ -147,6 +147,7 @@ It is suggested to migrate to a regular "answers" block. Using Terraform 0.12+, 
 			"regions": {
 				Type:     schema.TypeSet,
 				Optional: true,
+				Set:      regionHash,
 				Elem: &schema.Resource{
 					Schema: map[string]*schema.Schema{
 						"name": {
@@ -863,4 +864,44 @@ func subdivisionConverter(s string) (map[string]interface{}, error) {
 	}
 
 	return subdivisionsMap, nil
+}
+
+// regionHash hashes a region on its name and its meta, with list-like meta values
+// sorted, so that reordering them does not change the hash.
+func regionHash(i interface{}) int {
+	m, ok := i.(map[string]interface{})
+	if !ok {
+		return 0
+	}
+	meta, _ := m["meta"].(map[string]interface{})
+	keys := make([]string, 0, len(meta))
+	for k := range meta {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "%v;", m["name"])
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s=%s;", k, normalizeMetaValue(k, fmt.Sprint(meta[k])))
+	}
+	return schema.HashString(b.String())
+}
+
+// normalizeMetaValue sorts the elements of the meta values that are comma-separated lists.
+func normalizeMetaValue(key, value string) string {
+	switch key {
+	case "subdivisions":
+		subdivisions, _ := subdivisionConverter(value)
+		normalized, _ := json.Marshal(subdivisions)
+		return string(normalized)
+	case "georegion", "country", "us_state", "ca_province", "ip_prefixes", "asn":
+		elements := strings.Split(value, ",")
+		for i := range elements {
+			elements[i] = strings.TrimSpace(elements[i])
+		}
+		sort.Strings(elements)
+		return strings.Join(elements, ",")
+	}
+	return value
 }

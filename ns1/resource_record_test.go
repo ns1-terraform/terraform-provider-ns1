@@ -1,6 +1,7 @@
 package ns1
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/assert"
 
@@ -573,6 +575,12 @@ func TestAccRecord_updatedWithRegions(t *testing.T) {
 						t, &record, 0, []string{fmt.Sprintf("test1.%s", zoneName)},
 					),
 				),
+			},
+			{
+				// Plan again to detect "loop" conditions
+				Config:             testAccRecordUpdatedWithRegionWeight(rString),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: false,
 			},
 			{
 				Config: testAccRecordUpdatedWithRegions(rString),
@@ -2019,7 +2027,9 @@ resource "ns1_record" "it" {
   regions {
     name = "cal"
     meta = {
-      weight = 100
+			country   = "RU,CA,MX,US"
+			georegion = "EUROPE,US-CENTRAL,US-WEST,AFRICA,US-EAST"
+      weight    = 100
     }
   }
 
@@ -2375,6 +2385,48 @@ func TestRegionsMetaDiffSuppress(t *testing.T) {
 
 	if metaDiffSuppress("somepath.ignorekey", "val2,val1", "val1,val2", nil) {
 		t.Errorf("is processing non-related meta keys")
+	}
+}
+
+// regionsRaw builds a raw record config with a single region.
+func regionsRaw(country, georegion string) map[string]interface{} {
+	return map[string]interface{}{
+		"zone":   "example.io",
+		"domain": "www.example.io",
+		"type":   "A",
+		"regions": []interface{}{
+			map[string]interface{}{
+				"name": "NA-EMEA",
+				"meta": map[string]interface{}{"country": country, "georegion": georegion},
+			},
+		},
+	}
+}
+
+// regionsDiff plans config against a state built from the (API-ordered) state values.
+func regionsDiff(t *testing.T, state, config map[string]interface{}) *terraform.InstanceDiff {
+	t.Helper()
+	r := recordResource()
+	d := schema.TestResourceDataRaw(t, r.Schema, state)
+	d.SetId("id")
+	diff, err := r.Diff(context.Background(), d.State(), terraform.NewResourceConfigRaw(config), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return diff
+}
+
+func TestRegionsMetaOrderingDiff(t *testing.T) {
+	sorted := regionsRaw("CA,MX,RU,US", "AFRICA,EUROPE,US-CENTRAL,US-EAST,US-WEST")
+	reordered := regionsRaw("RU,CA,MX,US", "EUROPE,US-CENTRAL,US-WEST,AFRICA,US-EAST")
+
+	if diff := regionsDiff(t, sorted, reordered); diff != nil {
+		t.Errorf("reordering meta values must not produce a diff, got: %v", diff)
+	}
+
+	changed := regionsRaw("RU,CA,MX,US,JP", "EUROPE,US-CENTRAL,US-WEST,AFRICA,US-EAST")
+	if diff := regionsDiff(t, sorted, changed); diff == nil {
+		t.Error("changing meta values must produce a diff")
 	}
 }
 
