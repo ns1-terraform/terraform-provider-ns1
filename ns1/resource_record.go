@@ -22,6 +22,7 @@ var recordTypeStringEnum = NewStringEnum([]string{
 	"AAAA",
 	"AFSDB",
 	"ALIAS",
+	"APL",
 	"CAA",
 	"CERT",
 	"CNAME",
@@ -29,20 +30,24 @@ var recordTypeStringEnum = NewStringEnum([]string{
 	"DHCID",
 	"DNAME",
 	"DS",
+	"GPOS",
 	"HINFO",
 	"HTTPS",
+	"IPSECKEY",
 	"MX",
 	"NAPTR",
 	"NS",
+	"OPENPGPKEY",
 	"PTR",
 	"RP",
 	"SMIMEA",
 	"SPF",
 	"SRV",
+	"SSHFP",
 	"SVCB",
 	"TLSA",
 	"TXT",
-	"URLFWD",
+	"URI",
 })
 
 func recordResource() *schema.Resource {
@@ -117,8 +122,15 @@ It is suggested to migrate to a regular "answers" block. Using Terraform 0.12+, 
 				Elem: &schema.Resource{
 					Schema: map[string]*schema.Schema{
 						"answer": {
-							Type:     schema.TypeString,
-							Optional: true,
+							Type:        schema.TypeString,
+							Optional:    true,
+							Description: "A single RDATA. This field cannot be set together with `answer_parts`",
+						},
+						"answer_parts": {
+							Type:        schema.TypeList,
+							Optional:    true,
+							Elem:        &schema.Schema{Type: schema.TypeString},
+							Description: "A list of individual RDATA fields. This field cannot be set together with `answer`",
 						},
 						"region": {
 							Type:     schema.TypeString,
@@ -161,6 +173,7 @@ It is suggested to migrate to a regular "answers" block. Using Terraform 0.12+, 
 						"disabled": {
 							Type:     schema.TypeBool,
 							Optional: true,
+							Default:  false,
 						},
 						"config": {
 							Type:     schema.TypeMap,
@@ -305,8 +318,10 @@ func recordToResourceData(d *schema.ResourceData, r *dns.Record) error {
 	if len(r.Answers) > 0 {
 		ans := make([]map[string]interface{}, 0)
 		log.Printf("Got back from ns1 answers: %+v", r.Answers)
-		for _, answer := range r.Answers {
-			ans = append(ans, answerToMap(*answer))
+
+		stateAnswers := d.Get("answers").([]interface{})
+		for i, answer := range r.Answers {
+			ans = append(ans, answerToMap(*answer, i, stateAnswers, r.Type))
 		}
 		log.Printf("Setting answers %+v", ans)
 		err := d.Set("answers", ans)
@@ -346,9 +361,28 @@ func recordMapValueToString(configMap map[string]interface{}) map[string]interfa
 	return config
 }
 
-func answerToMap(a dns.Answer) map[string]interface{} {
+// answerToMap converts an answer to a terraform state map
+func answerToMap(a dns.Answer, index int, stateAnswers []any, rType string) map[string]any {
 	m := make(map[string]interface{})
-	m["answer"] = strings.Join(a.Rdata, " ")
+
+	// decide whether to use "answer" or "answer_parts" based on the current state, preferring the first if not available
+	useAnswerParts := false
+	if index < len(stateAnswers) {
+		if existingAnswer, ok := stateAnswers[index].(map[string]any); ok {
+			if answerParts, ok := existingAnswer["answer_parts"].([]any); ok && len(answerParts) > 0 {
+				useAnswerParts = true
+			}
+		}
+	} else if rType == "TXT" && len(a.Rdata) > 1 {
+		useAnswerParts = true
+	}
+
+	if useAnswerParts {
+		m["answer_parts"] = a.Rdata
+	} else {
+		m["answer"] = strings.Join(a.Rdata, " ")
+	}
+
 	if a.RegionName != "" {
 		m["region"] = a.RegionName
 	}
@@ -366,47 +400,74 @@ func resourceDataToRecord(r *dns.Record, d *schema.ResourceData) error {
 
 	if shortAnswers := d.Get("short_answers").([]interface{}); len(shortAnswers) > 0 {
 		for _, answerRaw := range shortAnswers {
-			answer := answerRaw.(string)
-			switch d.Get("type") {
-			case "TXT", "SPF":
-				r.AddAnswer(dns.NewTXTAnswer(answer))
-			case "CAA":
-				r.AddAnswer(dns.NewAnswer(strings.SplitN(answer, " ", 3)))
-			default:
-				r.AddAnswer(dns.NewAnswer(strings.Split(answer, " ")))
+			if answerRaw != nil {
+				answer := answerRaw.(string)
+				switch d.Get("type") {
+				case "TXT", "SPF":
+					r.AddAnswer(dns.NewTXTAnswer(answer))
+				case "CAA":
+					r.AddAnswer(dns.NewAnswer(strings.SplitN(answer, " ", 3)))
+				default:
+					r.AddAnswer(dns.NewAnswer(strings.Split(answer, " ")))
+				}
 			}
 		}
 	}
 	if answers := d.Get("answers").([]interface{}); len(answers) > 0 {
 		for _, answerRaw := range answers {
-			answer := answerRaw.(map[string]interface{})
-			var a *dns.Answer
+			if answerRaw != nil {
+				answer := answerRaw.(map[string]interface{})
+				var a *dns.Answer
 
-			v := answer["answer"].(string)
-			switch d.Get("type") {
-			case "TXT", "SPF":
-				a = dns.NewTXTAnswer(v)
-			case "CAA":
-				a = dns.NewAnswer(strings.SplitN(v, " ", 3))
-			default:
-				a = dns.NewAnswer(strings.Split(v, " "))
-			}
-
-			if v, ok := answer["region"]; ok {
-				a.RegionName = v.(string)
-			}
-
-			if v, ok := answer["meta"]; ok {
-				log.Println("answer meta", v)
-				meta, err := metaHandler(v)
-				if err != nil {
-					return err
+				// check for mutual exclusivity between answer and answer_parts
+				hasAnswer := false
+				hasAnswerParts := false
+				if v, ok := answer["answer"].(string); ok && v != "" {
+					hasAnswer = true
+				}
+				if answerParts, ok := answer["answer_parts"].([]interface{}); ok && len(answerParts) > 0 {
+					hasAnswerParts = true
+				}
+				if hasAnswer && hasAnswerParts {
+					return errors.New("cannot specify both 'answer' and 'answer_parts' in the same answers block")
 				}
 
-				a.Meta = meta
-			}
+				if hasAnswerParts {
+					answerParts := answer["answer_parts"].([]interface{})
+					parts := make([]string, len(answerParts))
+					for i, part := range answerParts {
+						parts[i] = part.(string)
+					}
+					a = dns.NewAnswer(parts)
 
-			r.AddAnswer(a)
+				} else {
+					v := answer["answer"].(string)
+					switch d.Get("type") {
+					case "TXT", "SPF":
+						a = dns.NewTXTAnswer(v)
+					case "CAA":
+						a = dns.NewAnswer(strings.SplitN(v, " ", 3))
+					default:
+						a = dns.NewAnswer(strings.Split(v, " "))
+					}
+				}
+
+				if v, ok := answer["region"]; ok {
+					a.RegionName = v.(string)
+				}
+
+				if v, ok := answer["meta"]; ok {
+					log.Println("answer meta", v)
+					meta, err := metaHandler(v)
+					if err != nil {
+						return err
+					}
+
+					a.Meta = meta
+				}
+
+				r.AddAnswer(a)
+			}
 		}
 	}
 	log.Println("number of answers found:", len(r.Answers))
@@ -443,21 +504,23 @@ func resourceDataToRecord(r *dns.Record, d *schema.ResourceData) error {
 	r.UseClientSubnet = &useClientSubnet
 
 	if rawFilters := d.Get("filters").([]interface{}); len(rawFilters) > 0 {
-		filters := make([]*filter.Filter, len(rawFilters))
-		for i, filterRaw := range rawFilters {
-			fi := filterRaw.(map[string]interface{})
-			config := make(map[string]interface{})
-			f := filter.Filter{
-				Type:   fi["filter"].(string),
-				Config: config,
+		filters := make([]*filter.Filter, 0, len(rawFilters))
+		for _, filterRaw := range rawFilters {
+			if filterRaw != nil {
+				fi := filterRaw.(map[string]interface{})
+				config := make(map[string]interface{})
+				f := filter.Filter{
+					Type:   fi["filter"].(string),
+					Config: config,
+				}
+				if disabled, ok := fi["disabled"]; ok {
+					f.Disabled = disabled.(bool)
+				}
+				if rawConfig, ok := fi["config"]; ok {
+					f.Config = rawConfig.(map[string]interface{})
+				}
+				filters = append(filters, &f)
 			}
-			if disabled, ok := fi["disabled"]; ok {
-				f.Disabled = disabled.(bool)
-			}
-			if rawConfig, ok := fi["config"]; ok {
-				f.Config = rawConfig.(map[string]interface{})
-			}
-			filters[i] = &f
 		}
 		r.Filters = filters
 	}

@@ -74,6 +74,11 @@ func resourceZone() *schema.Resource {
 				Computed:      true,
 				ConflictsWith: []string{"secondaries"},
 			},
+			"primary_network": {
+				Type:          schema.TypeInt,
+				Optional:      true,
+				ConflictsWith: []string{"secondaries"},
+			},
 			"additional_primaries": {
 				Type:     schema.TypeList,
 				Optional: true,
@@ -87,6 +92,22 @@ func resourceZone() *schema.Resource {
 				Optional: true,
 				Elem: &schema.Schema{
 					Type: schema.TypeInt,
+				},
+				ConflictsWith: []string{"secondaries"},
+			},
+			"additional_networks": {
+				Type:     schema.TypeList,
+				Optional: true,
+				Elem: &schema.Schema{
+					Type: schema.TypeInt,
+				},
+				ConflictsWith: []string{"secondaries"},
+			},
+			"additional_notify_only": {
+				Type:     schema.TypeList,
+				Optional: true,
+				Elem: &schema.Schema{
+					Type: schema.TypeBool,
 				},
 				ConflictsWith: []string{"secondaries"},
 			},
@@ -196,8 +217,11 @@ func resourceZoneToResourceData(d *schema.ResourceData, z *dns.Zone) error {
 	if z.Secondary != nil && z.Secondary.Enabled {
 		d.Set("primary", z.Secondary.PrimaryIP)
 		d.Set("primary_port", z.Secondary.PrimaryPort)
+		d.Set("primary_network", z.Secondary.PrimaryNetwork)
 		d.Set("additional_primaries", z.Secondary.OtherIPs)
 		d.Set("additional_ports", z.Secondary.OtherPorts)
+		d.Set("additional_networks", z.Secondary.OtherNetworks)
+		d.Set("additional_notify_only", z.Secondary.OtherNotifyOnly)
 		if z.Secondary.TSIG != nil && z.Secondary.TSIG.Enabled {
 			d.Set("tsig", tsigToMap(z.Secondary.TSIG))
 		}
@@ -233,6 +257,7 @@ func tsigToMap(t *dns.TSIG) map[string]interface{} {
 	m["name"] = t.Name
 	m["hash"] = t.Hash
 	m["key"] = t.Key
+	m["signed_notifies"] = strconv.FormatBool(t.SignedNotifies)
 
 	return m
 }
@@ -272,6 +297,11 @@ func resourceDataToZone(z *dns.Zone, d *schema.ResourceData) {
 		if p, ok := d.GetOk("primary_port"); ok {
 			z.Secondary.PrimaryPort = p.(int)
 		}
+
+		if n, ok := d.GetOk("primary_network"); ok {
+			z.Secondary.PrimaryNetwork = n.(int)
+		}
+
 		if t, ok := d.GetOk("tsig"); ok {
 			z.Secondary.TSIG = setTSIG(t)
 		}
@@ -284,7 +314,8 @@ func resourceDataToZone(z *dns.Zone, d *schema.ResourceData) {
 			z.Secondary = &dns.ZoneSecondary{Enabled: false}
 		}
 	}
-	if v, ok := d.GetOkExists("dnssec"); ok {
+	if raw := d.GetRawConfig().GetAttr("dnssec"); !raw.IsNull() {
+		v := d.Get("dnssec")
 		if v != nil {
 			dnssec := v.(bool)
 			z.DNSSEC = &dnssec
@@ -302,6 +333,20 @@ func resourceDataToZone(z *dns.Zone, d *schema.ResourceData) {
 		z.Secondary.OtherPorts = make([]int, len(otherPortsRaw))
 		for i, otherPort := range otherPortsRaw {
 			z.Secondary.OtherPorts[i] = otherPort.(int)
+		}
+	}
+	if v, ok := d.GetOk("additional_networks"); ok {
+		otherNetworksRaw := v.([]interface{})
+		z.Secondary.OtherNetworks = make([]int, len(otherNetworksRaw))
+		for i, otherNetwork := range otherNetworksRaw {
+			z.Secondary.OtherNetworks[i] = otherNetwork.(int)
+		}
+	}
+	if v, ok := d.GetOk("additional_notify_only"); ok {
+		otherNotifyOnlyRaw := v.([]interface{})
+		z.Secondary.OtherNotifyOnly = make([]bool, len(otherNotifyOnlyRaw))
+		for i, otherNotifyOnly := range otherNotifyOnlyRaw {
+			z.Secondary.OtherNotifyOnly[i] = otherNotifyOnly.(bool)
 		}
 	}
 
@@ -347,8 +392,8 @@ func resourceDataToZone(z *dns.Zone, d *schema.ResourceData) {
 	if v, ok := d.GetOk("link"); ok {
 		z.LinkTo(v.(string))
 	}
-	if v, ok := d.GetOk("networks"); ok {
-		networkIDSet := v.(*schema.Set)
+	if raw := d.GetRawConfig().GetAttr("networks"); !raw.IsNull() {
+		networkIDSet := d.Get("networks").(*schema.Set)
 		z.NetworkIDs = setToInts(networkIDSet)
 	}
 }
@@ -370,6 +415,9 @@ func setTSIG(raw interface{}) *dns.TSIG {
 
 		case "key":
 			tsig.Key = v.(string)
+
+		case "signed_notifies":
+			tsig.SignedNotifies, _ = strconv.ParseBool(v.(string))
 		}
 	}
 

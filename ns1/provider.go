@@ -55,6 +55,7 @@ func Provider() *schema.Provider {
 			"ns1_record":             dataSourceRecord(),
 			"ns1_networks":           dataSourceNetworks(),
 			"ns1_monitoring_regions": dataSourceMonitoringRegions(),
+			"ns1_billing_usage":      billingUsageResource(),
 		},
 		ResourcesMap: map[string]*schema.Resource{
 			"ns1_zone":                 resourceZone(),
@@ -74,6 +75,7 @@ func Provider() *schema.Provider {
 			"ns1_dataset":              datasetResource(),
 			"ns1_redirect":             redirectConfigResource(),
 			"ns1_redirect_certificate": redirectCertificateResource(),
+			"ns1_alert":                alertResource(),
 		},
 		ConfigureFunc: ns1Configure,
 	}

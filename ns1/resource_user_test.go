@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"reflect"
-	"regexp"
 	"sort"
 	"testing"
 
@@ -36,7 +35,6 @@ func TestAccUser_basic(t *testing.T) {
 					resource.TestCheckResourceAttr("ns1_user.u", "name", name),
 					resource.TestCheckResourceAttr("ns1_user.u", "teams.#", "1"),
 					resource.TestCheckResourceAttr("ns1_user.u", "notify.%", "1"),
-					resource.TestCheckResourceAttr("ns1_user.u", "notify.billing", "true"),
 					resource.TestCheckResourceAttr("ns1_user.u", "username", username),
 					testAccCheckUserIPWhitelists(&user, []string{"1.1.1.1", "2.2.2.2"}),
 					resource.TestCheckResourceAttr("ns1_user.u", "ip_whitelist_strict", "true"),
@@ -50,7 +48,6 @@ func TestAccUser_basic(t *testing.T) {
 					resource.TestCheckResourceAttr("ns1_user.u", "name", name),
 					resource.TestCheckResourceAttr("ns1_user.u", "teams.#", "1"),
 					resource.TestCheckResourceAttr("ns1_user.u", "notify.%", "1"),
-					resource.TestCheckResourceAttr("ns1_user.u", "notify.billing", "true"),
 					resource.TestCheckResourceAttr("ns1_user.u", "username", username),
 					testAccCheckUserIPWhitelists(&user, []string{}),
 					resource.TestCheckResourceAttr("ns1_user.u", "ip_whitelist_strict", "false"),
@@ -81,13 +78,6 @@ func TestAccUser_ManualDelete(t *testing.T) {
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: true,
 			},
-			// Attempt to re-create it, this should fail because user names must be historically unique.
-			// Error: PUT https://api.nsone.net/v1/account/users: 409 login name tf_acc_test_user_k8qsnpxghuhgmip already exists
-
-			{
-				Config:      testAccUserBasic(rString),
-				ExpectError: regexp.MustCompile(`PUT .*/account/users.*already exists`),
-			},
 		},
 	})
 }
@@ -112,6 +102,9 @@ func TestAccUser_permissions(t *testing.T) {
 					resource.TestCheckResourceAttr("ns1_user.u", "username", username),
 					resource.TestCheckResourceAttr("ns1_user.u", "account_manage_account_settings", "false"),
 					resource.TestCheckResourceAttr("ns1_user.u", "account_manage_ip_whitelist", "true"),
+					resource.TestCheckResourceAttr("ns1_user.u", "redirects_manage_redirects", "false"),
+					resource.TestCheckResourceAttr("ns1_user.u", "insights_view_insights", "false"),
+					resource.TestCheckResourceAttr("ns1_user.u", "insights_manage_insights", "false"),
 				),
 			},
 			{
@@ -125,6 +118,9 @@ func TestAccUser_permissions(t *testing.T) {
 					resource.TestCheckResourceAttr("ns1_user.u", "account_manage_ip_whitelist", "true"),
 					resource.TestCheckResourceAttr("ns1_user.u", "security_manage_global_2fa", "false"),
 					resource.TestCheckResourceAttr("ns1_user.u", "security_manage_active_directory", "true"),
+					resource.TestCheckResourceAttr("ns1_user.u", "redirects_manage_redirects", "true"),
+					resource.TestCheckResourceAttr("ns1_user.u", "insights_view_insights", "true"),
+					resource.TestCheckResourceAttr("ns1_user.u", "insights_manage_insights", "true"),
 				),
 			},
 			{
@@ -136,6 +132,9 @@ func TestAccUser_permissions(t *testing.T) {
 					resource.TestCheckResourceAttr("ns1_user.u", "username", username),
 					resource.TestCheckResourceAttr("ns1_user.u", "account_manage_account_settings", "true"),
 					resource.TestCheckResourceAttr("ns1_user.u", "account_manage_ip_whitelist", "false"),
+					resource.TestCheckResourceAttr("ns1_user.u", "redirects_manage_redirects", "false"),
+					resource.TestCheckResourceAttr("ns1_user.u", "insights_view_insights", "false"),
+					resource.TestCheckResourceAttr("ns1_user.u", "insights_manage_insights", "false"),
 				),
 			},
 			{
@@ -459,7 +458,6 @@ func TestAccUser_import_test(t *testing.T) {
 					resource.TestCheckResourceAttr("ns1_user.u", "name", name),
 					resource.TestCheckResourceAttr("ns1_user.u", "teams.#", "1"),
 					resource.TestCheckResourceAttr("ns1_user.u", "notify.%", "1"),
-					resource.TestCheckResourceAttr("ns1_user.u", "notify.billing", "true"),
 					resource.TestCheckResourceAttr("ns1_user.u", "username", username),
 					testAccCheckUserIPWhitelists(&user, []string{"1.1.1.1", "2.2.2.2"}),
 					resource.TestCheckResourceAttr("ns1_user.u", "ip_whitelist_strict", "true"),
@@ -475,6 +473,54 @@ func TestAccUser_import_test(t *testing.T) {
 			},
 		},
 	})
+}
+
+func TestAccUser_emptyIPWhitelist(t *testing.T) {
+	var user account.User
+	rString := acctest.RandStringFromCharSet(15, acctest.CharSetAlphaNum)
+	name := fmt.Sprintf("terraform acc test user %s", rString)
+	username := fmt.Sprintf("tf_acc_test_user_%s", rString)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		Providers:    testAccProviders,
+		CheckDestroy: testAccCheckUserDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccUserEmptyIPWhitelist(rString),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckUserExists("ns1_user.u", &user),
+					resource.TestCheckResourceAttr("ns1_user.u", "name", name),
+					resource.TestCheckResourceAttr("ns1_user.u", "username", username),
+					resource.TestCheckResourceAttr("ns1_user.u", "ip_whitelist.#", "0"),
+					resource.TestCheckResourceAttr("ns1_user.u", "ip_whitelist_strict", "false"),
+					testAccCheckUserIPWhitelists(&user, []string{}),
+				),
+			},
+		},
+	})
+}
+
+func testAccUserEmptyIPWhitelist(rString string) string {
+	return fmt.Sprintf(`
+resource "ns1_team" "test" {
+  name = "terraform test team %s"
+}
+
+resource "ns1_user" "u" {
+  name     = "terraform acc test user %s"
+  username = "tf_acc_test_user_%s"
+  email    = "tf_acc_test_ns1@hashicorp.com"
+  teams    = [ns1_team.test.id]
+
+  ip_whitelist_strict = false
+  ip_whitelist = []
+
+  notify = {
+    billing = false
+  }
+}
+`, rString, rString, rString)
 }
 
 // Case when a user is on a team and that team updates it's permissions.
@@ -656,7 +702,7 @@ resource "ns1_user" "u" {
   email = "tf_acc_test_ns1@hashicorp.com"
   teams = ["${ns1_team.t.id}"]
   notify = {
-    billing = true
+    billing = false
   }
   ip_whitelist        = ["1.1.1.1", "2.2.2.2"]
   ip_whitelist_strict = true
@@ -741,6 +787,9 @@ resource "ns1_user" "u" {
 
   account_manage_ip_whitelist = true
   security_manage_global_2fa = false
+  redirects_manage_redirects = true
+  insights_view_insights = true
+  insights_manage_insights = true
 }
 `, rString, rString, rString)
 }

@@ -1,3 +1,90 @@
+## Unreleased
+DEPRECATIONS
+* `ns1_tsigkey` and `ns1_dnsview` are deprecated and will be removed in a future release
+
+## 2.9.0 (June 11, 2026)
+ENHANCEMENTS
+* Add support for API key secret expiration via `expiry_duration` attribute
+* Add computed `secrets` attribute to view secret metadata for API keys with expiration
+* Update ns1-go SDK to v2.18.0
+
+## 2.8.2 (February 18 2026)
+ENHANCEMENTS
+* Add insights permissions
+
+## 2.8.1 (February 12 2026)
+ENHANCEMENTS
+* Fix datadog and webcheck datafeed params
+* Update documentation to contain the default values of the fields
+
+## 2.8.0 (January 15 2026)
+ENHANCEMENTS
+* Add a new record answer field to specify multiple parts directly
+
+BUGFIX
+* Fix zones not specifying networks not being created as managed
+
+## 2.7.3 (November 25, 2025)
+BUGFIX
+* Fix zone create with empty networks field
+
+## 2.7.2 (October 21, 2025)
+BUGFIX
+* Headers were not added to webhook notifiers
+* Add total_usage to query billing_usage
+* Add examples for dynamic times in billing_usage resource
+* Fix datasource update that was mistakenly sending id in the body
+
+## 2.7.1 (September 26, 2025)
+BUGFIX
+* Fix issue with alert data that had made it mandatory by mistake
+
+## 2.7.0 (September 5, 2025)
+ENHANCEMENTS
+* Adds support for new Alerts
+* Deprecating the `notify.billing` permission
+
+## 2.6.5 (June 07, 2025)
+ENHANCEMENTS
+* Adds support for `manage_redirects` permission field
+
+## 2.6.4 (May 07, 2025)
+ENHANCEMENTS
+* Adds support for `notify_only` field in secondary zones config
+* Adds support for `signed_notifes` field in tsig config
+
+## 2.6.3 (April 08, 2025)
+ENHANCEMENTS
+* Adds support for `primary_network` field on secondary zones
+
+## 2.6.2 (April 03, 2025)
+BUGFIX
+* Moving billing usage from resource to data source
+
+## 2.6.1 (April 03, 2025)
+BUGFIX
+* Fixing billing-usage resource naming
+
+## 2.6.0 (April 02, 2025)
+ENHANCEMENTS
+* Adds support for billing-usage endpoints
+
+## 2.5.3 (March 7, 2025)
+ENHANCEMENTS
+* Added support for OpenPGPKEY, SSHFP, APL, GPOS, IPSECKEY, URI records
+
+## 2.5.2 (February 19, 2025)
+BUGFIX
+* Keep API key in state file
+
+## 2.5.1 (February 5, 2025)
+ENHANCEMENTS
+* Allow underscore for non-HTTPS redirects
+
+## 2.5.0 (December 13, 2024)
+ENHANCEMENTS
+* Adds support for alert endpoints
+
 ## 2.4.5 (October 17, 2024)
 BUGFIX
 * `ns1-go` client version bump to allow wiping out record regions
@@ -593,7 +680,7 @@ FEATURES:
 
 IMPROVEMENTS:
 
-* Migrate to Go Modules [#48](https://github.com/terraform-providers/terraform-provider-ns1/pull/48))
+* Migrate to Go Modules [#48](https://github.com/terraform-providers/terraform-provider-ns1/pull/48)
 * Refactor acceptance test fixtures to Terraform 0.12 syntax [#50](https://github.com/terraform-providers/terraform-provider-ns1/pull/50)
 * Update website and examples to Terraform 0.12 syntax [#51](https://github.com/terraform-providers/terraform-provider-ns1/pull/51)
 * Update ns1-go module latest version [#51](https://github.com/terraform-providers/terraform-provider-ns1/pull/51)

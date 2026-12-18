@@ -80,7 +80,7 @@ resource "ns1_record" "www" {
   # Example of setting pulsar and subdivision metadata on an answer. Note the use of
   # jsonencode (available in terraform 0.12+). This is preferable to the
   # "quoted JSON" style used for feeds above, both for readability, and
-  # because it handles ordering issues as well. 
+  # because it handles ordering issues as well.
   # Note: This is also true for the metadata on a record and on a region.
   answers {
     answer = "sub3.${ns1_zone.tld.zone}"
@@ -136,9 +136,11 @@ The following arguments are supported:
   dots - see the example above and `FQDN formatting` below.
 * `type` - (Required) The records' RR type.
 * `ttl` - (Optional) The records' time to live (in seconds).
-* `link` - (Optional) The target record to link to. This means this record is a
-  'linked' record, and it inherits all properties from its target.
-* `use_client_subnet` - (Optional) Whether to use EDNS client subnet data when
+* `link` - (Optional) The fully qualified domain name (without a terminating dot)
+  of the target record. This means this record is a 'linked' record, and it
+  inherits all properties from its target.
+* `override_ttl` - (Optional, default: `false`) Whether to override the TTL value.
+* `use_client_subnet` - (Optional, default: `true`) Whether to use EDNS client subnet data when
   available(in filter chain).
 * ` meta` - (Optional) meta is supported at the `record` level. [Meta](#meta-3)
   is documented below.
@@ -178,7 +180,9 @@ The following arguments are supported:
 
         answer = "v=DKIM1; k=rsa; p=XXXXXXXX"
 
-   
+  Optionally, the individual parts of the answer can be expressed as a list in the field `answer_parts`.
+  Only one of `answer` or `answer_parts` can be specified.
+
 * `region` - (Optional) The region (Answer Group really) that this answer
   belongs to. This should be one of the names specified in `regions`. Only a
   single `region` per answer is currently supported. If you want an answer in
@@ -192,10 +196,8 @@ The following arguments are supported:
 `filters` support the following:
 
 * `filter` - (Required) The type of filter.
-* `disabled` - (Optional) Determines whether the filter is applied in the
-  filter chain.
-* `config` - (Optional) The filters' configuration. Simple key/value pairs
-  determined by the filter type.
+* `disabled` - (Optional, default: `false`) Determines whether the filter is applied in the filter chain.
+* `config` - (Optional, default: `{}`) The filters' configuration. Simple key/value pairs determined by the filter type.
 
 #### Regions
 
@@ -239,7 +241,7 @@ up some `meta` fields via the web portal or API, and use the results from
 import to check your syntax and ensure that everything is properly escaped and
 evaluated.
 
-See [NS1 API](https://ns1.com/api#get-available-metadata-fields) for the most
+See [NS1 API](https://developer.ibm.com/apis/catalog/ns1--ibm-ns1-connect-api/api/API--ns1--ibm-ns1-connect-api#listAvailableMetadata) for the most
 up-to-date list of available `meta` fields.
 
 #### FQDN Formatting
@@ -266,4 +268,4 @@ So for the example above:
 
 ## NS1 Documentation
 
-[Record Api Doc](https://ns1.com/api#records)
+[Record Api Doc](https://developer.ibm.com/apis/catalog/ns1--ibm-ns1-connect-api/api/API--ns1--ibm-ns1-connect-api#createRecord)

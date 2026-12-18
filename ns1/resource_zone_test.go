@@ -97,6 +97,63 @@ func TestAccZone_updated(t *testing.T) {
 	})
 }
 
+func TestAccZone_secondary(t *testing.T) {
+	var zone dns.Zone
+	defaultHostmaster := "hostmaster@nsone.net"
+	zoneName := fmt.Sprintf(
+		"terraform-test-%s.io",
+		acctest.RandStringFromCharSet(15, acctest.CharSetAlphaNum),
+	)
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		Providers:    testAccProviders,
+		CheckDestroy: testAccCheckZoneDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccZoneSecondaryWithPrimaryNetwork(zoneName, 0), // primary_network explicitly set to 0
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckZoneExists("ns1_zone.it", &zone),
+					testAccCheckZoneName(&zone, zoneName),
+					testAccCheckZoneTTL(&zone, 10800),
+					testAccCheckZoneRefresh(&zone, 43200),
+					testAccCheckZoneRetry(&zone, 7200),
+					testAccCheckZoneExpiry(&zone, 1209600),
+					testAccCheckZoneNxTTL(&zone, 3600),
+					testAccCheckZoneNotPrimary(&zone),
+					testAccCheckZoneDNSSEC(&zone, false),
+					testAccCheckNSRecord("ns1_zone.it", true),
+					testAccCheckZoneHostmaster(&zone, defaultHostmaster),
+					testAccCheckZoneSecondaryPrimaryNetwork(&zone, 0),
+				),
+			},
+			{
+				Config: testAccZoneSecondaryWithPrimaryNetwork(zoneName, 5), // primary_network explicitly set to 5
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckZoneExists("ns1_zone.it", &zone),
+					testAccCheckZoneSecondaryPrimaryNetwork(&zone, 5),
+				),
+			},
+			{
+				Config: testAccZoneSecondary(zoneName), // primary_network defaults to 0
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckZoneExists("ns1_zone.it", &zone),
+					testAccCheckZoneSecondaryPrimaryNetwork(&zone, 0),
+				),
+			},
+			{
+				Config: testAccZoneSecondary(zoneName), // test for secondary and notify servers
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckZoneExists("ns1_zone.it", &zone),
+					testAccCheckZoneSecondaryPrimaryNetwork(&zone, 0),
+					testAccCheckOtherPorts(&zone, []int{53, 5353}),
+					testAccCheckOtherNetworks(&zone, []int{0, 5}),
+					testAccCheckOtherNotifyOnly(&zone, []bool{false, true}),
+				),
+			},
+		},
+	})
+}
+
 func TestAccZone_primary_to_secondary_to_normal(t *testing.T) {
 	var zone dns.Zone
 	zoneName := fmt.Sprintf(
@@ -119,6 +176,8 @@ func TestAccZone_primary_to_secondary_to_normal(t *testing.T) {
 		},
 	}
 	expectedOtherPorts := []int{53, 5353}
+	expectedOtherNetworks := []int{0, 5}
+	expectedOtherNotifyOnly := []bool{false, true}
 	resource.Test(t, resource.TestCase{
 		PreCheck:     func() { testAccPreCheck(t) },
 		Providers:    testAccProviders,
@@ -158,6 +217,8 @@ func TestAccZone_primary_to_secondary_to_normal(t *testing.T) {
 						"ns1_zone.it", "additional_primaries.1", "3.3.3.3",
 					),
 					testAccCheckOtherPorts(&zone, expectedOtherPorts),
+					testAccCheckOtherNetworks(&zone, expectedOtherNetworks),
+					testAccCheckOtherNotifyOnly(&zone, expectedOtherNotifyOnly),
 					testAccCheckZoneNotPrimary(&zone),
 					testAccCheckZoneDNSSEC(&zone, false),
 				),
@@ -199,6 +260,8 @@ func TestAccZone_secondary_to_primary_to_normal(t *testing.T) {
 		},
 	}
 	expectedOtherPorts := []int{53, 5353}
+	expectedOtherNetworks := []int{0, 5}
+	expectedOtherNotifyOnly := []bool{false, true}
 	resource.Test(t, resource.TestCase{
 		PreCheck:     func() { testAccPreCheck(t) },
 		Providers:    testAccProviders,
@@ -215,6 +278,8 @@ func TestAccZone_secondary_to_primary_to_normal(t *testing.T) {
 					resource.TestCheckResourceAttr("ns1_zone.it", "additional_primaries.0", "2.2.2.2"),
 					resource.TestCheckResourceAttr("ns1_zone.it", "additional_primaries.1", "3.3.3.3"),
 					testAccCheckOtherPorts(&zone, expectedOtherPorts),
+					testAccCheckOtherNetworks(&zone, expectedOtherNetworks),
+					testAccCheckOtherNotifyOnly(&zone, expectedOtherNotifyOnly),
 					testAccCheckZoneNotPrimary(&zone),
 					testAccCheckZoneDNSSEC(&zone, false),
 				),
@@ -341,10 +406,11 @@ func TestAccZone_TSIG(t *testing.T) {
 		acctest.RandStringFromCharSet(15, acctest.CharSetAlphaNum),
 	)
 	tsig := &dns.TSIG{
-		Enabled: true,
-		Name:    fmt.Sprintf("terraform-test-%s.", acctest.RandStringFromCharSet(15, acctest.CharSetAlphaNum)),
-		Hash:    "hmac-sha256",
-		Key:     "Ok1qR5IW1ajVka5cHPEJQIXfLyx5V3PSkFBROAzOn21JumDq6nIpoj6H8rfj5Uo+Ok55ZWQ0Wgrf302fDscHLA==",
+		Enabled:        true,
+		Name:           fmt.Sprintf("terraform-test-%s.", acctest.RandStringFromCharSet(15, acctest.CharSetAlphaNum)),
+		Hash:           "hmac-sha256",
+		Key:            "Ok1qR5IW1ajVka5cHPEJQIXfLyx5V3PSkFBROAzOn21JumDq6nIpoj6H8rfj5Uo+Ok55ZWQ0Wgrf302fDscHLA==",
+		SignedNotifies: false,
 	}
 	resource.Test(t, resource.TestCase{
 		PreCheck:     func() { testAccPreCheck(t) },
@@ -360,6 +426,7 @@ func TestAccZone_TSIG(t *testing.T) {
 					testAccCheckZoneTsigName(&zone, tsig.Name),
 					testAccCheckZoneTsigHash(&zone, tsig.Hash),
 					testAccCheckZoneTsigKey(&zone, tsig.Key),
+					testAccCheckZoneTsigSignedNotifies(&zone, tsig.SignedNotifies),
 					resource.TestCheckResourceAttr("ns1_zone.it", "primary_port", "53"),
 				),
 			},
@@ -437,6 +504,144 @@ func TestAccZone_ManualDelete(t *testing.T) {
 			},
 		},
 	})
+}
+
+func TestAccZone_Networks(t *testing.T) {
+	var zone dns.Zone
+	zoneName := fmt.Sprintf("terraform-test-%s.io",
+		acctest.RandStringFromCharSet(15, acctest.CharSetAlphaNum),
+	)
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		Providers:    testAccProviders,
+		CheckDestroy: testAccCheckZoneDestroy,
+		Steps: []resource.TestStep{
+			// Create with nil networks (field omitted) - should default to [0]
+			{
+				Config: testAccZoneDefaultNetworks(zoneName),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckZoneExists("ns1_zone.it", &zone),
+					testAccCheckZoneNetworks(&zone, []int{0}, "initial create with nil networks"),
+				),
+			},
+			// Update with nil networks (no change) - should remain [0]
+			{
+				Config: testAccZoneDefaultNetworks(zoneName),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckZoneExists("ns1_zone.it", &zone),
+					testAccCheckZoneNetworks(&zone, []int{0}, "update with nil networks"),
+				),
+			},
+			// Update with empty networks [] - should become []
+			{
+				Config: testAccZoneEmptyNetworks(zoneName),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckZoneExists("ns1_zone.it", &zone),
+					testAccCheckZoneNetworks(&zone, []int{}, "update with networks=[]"),
+				),
+			},
+			// Update with nil networks (no change) - should remain []
+			{
+				Config: testAccZoneDefaultNetworks(zoneName),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckZoneExists("ns1_zone.it", &zone),
+					testAccCheckZoneNetworks(&zone, []int{}, "update back to nil networks"),
+				),
+			},
+			// Update with specific networks [1, 2]
+			{
+				Config: testAccZoneSpecificNetworks(zoneName, []int{1, 2}),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckZoneExists("ns1_zone.it", &zone),
+					testAccCheckZoneNetworks(&zone, []int{1, 2}, "update with networks=[1,2]"),
+				),
+			},
+			// Import verification
+			{
+				ResourceName:      "ns1_zone.it",
+				ImportState:       true,
+				ImportStateId:     zoneName,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
+func TestAccZone_CreateWithEmptyNetworks(t *testing.T) {
+	var zone dns.Zone
+	zoneName := fmt.Sprintf("terraform-test-%s.io",
+		acctest.RandStringFromCharSet(15, acctest.CharSetAlphaNum),
+	)
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		Providers:    testAccProviders,
+		CheckDestroy: testAccCheckZoneDestroy,
+		Steps: []resource.TestStep{
+			// Create with empty networks [] - should be []
+			{
+				Config: testAccZoneEmptyNetworks(zoneName),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckZoneExists("ns1_zone.it", &zone),
+					testAccCheckZoneNetworks(&zone, []int{}, "create with networks=[]"),
+				),
+			},
+			// Update to specific networks
+			{
+				Config: testAccZoneSpecificNetworks(zoneName, []int{1}),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckZoneExists("ns1_zone.it", &zone),
+					testAccCheckZoneNetworks(&zone, []int{1}, "update to networks=[1]"),
+				),
+			},
+			// Update back to empty networks []
+			{
+				Config: testAccZoneEmptyNetworks(zoneName),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckZoneExists("ns1_zone.it", &zone),
+					testAccCheckZoneNetworks(&zone, []int{}, "update back to networks=[]"),
+				),
+			},
+			// Import verification
+			{
+				ResourceName:      "ns1_zone.it",
+				ImportState:       true,
+				ImportStateId:     zoneName,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
+func testAccZoneEmptyNetworks(zoneName string) string {
+	return fmt.Sprintf(`resource "ns1_zone" "it" {
+    zone="%s"
+    networks=[]
+}
+`, zoneName)
+}
+
+func testAccZoneSpecificNetworks(zoneName string, networks []int) string {
+	networksStr := "["
+	for i, n := range networks {
+		if i > 0 {
+			networksStr += ", "
+		}
+		networksStr += fmt.Sprintf("%d", n)
+	}
+	networksStr += "]"
+
+	return fmt.Sprintf(`resource "ns1_zone" "it" {
+    zone="%s"
+    networks=%s
+}
+`, zoneName, networksStr)
+}
+
+func testAccZoneDefaultNetworks(zoneName string) string {
+	return fmt.Sprintf(`resource "ns1_zone" "it" {
+    zone="%s"
+}
+`, zoneName)
 }
 
 // A Client instance we can use outside of a TestStep
@@ -623,7 +828,16 @@ func testAccCheckZoneTsigHash(zone *dns.Zone, expected string) resource.TestChec
 func testAccCheckZoneTsigKey(zone *dns.Zone, expected string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		if zone.Secondary.TSIG.Key != expected {
-			return fmt.Errorf("zone.Secondary.TSIG.Key: got: %s want: %s .", zone.Secondary.TSIG.Key, expected)
+			return fmt.Errorf("zone.Secondary.TSIG.Key: got: %s want: %s", zone.Secondary.TSIG.Key, expected)
+		}
+		return nil
+	}
+}
+
+func testAccCheckZoneTsigSignedNotifies(zone *dns.Zone, expected bool) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		if zone.Secondary.TSIG.SignedNotifies != expected {
+			return fmt.Errorf("zone.Secondary.TSIG.SignedNotifies: got: %t want: %t", zone.Secondary.TSIG.SignedNotifies, expected)
 		}
 		return nil
 	}
@@ -693,6 +907,34 @@ func testAccCheckOtherPorts(zone *dns.Zone, expected []int) resource.TestCheckFu
 	}
 }
 
+func testAccCheckOtherNetworks(zone *dns.Zone, expected []int) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		if len(zone.Secondary.OtherNetworks) != len(expected) {
+			return fmt.Errorf("other_networks: got: %d want %d", len(zone.Secondary.OtherNetworks), len(expected))
+		}
+		for i, v := range zone.Secondary.OtherNetworks {
+			if v != expected[i] {
+				return fmt.Errorf("other_networks[%d]: got: %d want %d", i, v, expected[i])
+			}
+		}
+		return nil
+	}
+}
+
+func testAccCheckOtherNotifyOnly(zone *dns.Zone, expected []bool) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		if len(zone.Secondary.OtherNotifyOnly) != len(expected) {
+			return fmt.Errorf("other_notify_only: got: %d want %d", len(zone.Secondary.OtherNotifyOnly), len(expected))
+		}
+		for i, v := range zone.Secondary.OtherNotifyOnly {
+			if v != expected[i] {
+				return fmt.Errorf("other_notify_only[%d]: got: %t want %t", i, v, expected[i])
+			}
+		}
+		return nil
+	}
+}
+
 func testAccCheckZoneNotPrimary(z *dns.Zone) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		if z.Primary.Enabled != false {
@@ -700,6 +942,21 @@ func testAccCheckZoneNotPrimary(z *dns.Zone) resource.TestCheckFunc {
 		}
 		if len(z.Primary.Secondaries) != 0 {
 			return fmt.Errorf("secondaries: got: len(%d) want: len(0)", len(z.Primary.Secondaries))
+		}
+		return nil
+	}
+}
+
+func testAccCheckZoneNetworks(zone *dns.Zone, expected []int, context string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		var actual []int
+		if zone.NetworkIDs != nil {
+			actual = zone.NetworkIDs
+		}
+
+		if !reflect.DeepEqual(actual, expected) {
+			return fmt.Errorf("Networks check failed for %s: got: %v, want: %v",
+				context, actual, expected)
 		}
 		return nil
 	}
@@ -743,6 +1000,16 @@ func testAccCheckZoneHostmaster(zone *dns.Zone, expected string) resource.TestCh
 		if zone.Hostmaster != expected {
 			return fmt.Errorf("Hostmaster: got: %s want: %s", zone.Hostmaster, expected)
 		}
+		return nil
+	}
+}
+
+func testAccCheckZoneSecondaryPrimaryNetwork(z *dns.Zone, network int) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		if z.Secondary != nil && z.Secondary.PrimaryNetwork != network {
+			return fmt.Errorf("z.Secondary.PrimaryNetwork: got: %d want: %d", z.Secondary.PrimaryNetwork, network)
+		}
+
 		return nil
 	}
 }
@@ -812,10 +1079,28 @@ func testAccZoneSecondary(zoneName string) string {
   ttl     = 10800
   primary = "1.1.1.1"
   primary_port = 54
+  networks = [0, 5]
   additional_primaries = ["2.2.2.2", "3.3.3.3"]
   additional_ports = [53, 5353]
+  additional_networks = [0, 5]
+  additional_notify_only = [false, true]
 }
 `, zoneName)
+}
+
+func testAccZoneSecondaryWithPrimaryNetwork(zoneName string, network int) string {
+	return fmt.Sprintf(`resource "ns1_zone" "it" {
+  zone    = "%s"
+  ttl     = 10800
+  primary = "1.1.1.1"
+  primary_port = 54
+  additional_primaries = ["2.2.2.2", "3.3.3.3"]
+  additional_ports = [53, 5353]
+  networks = [0, 5]
+
+  primary_network = %d
+}
+`, zoneName, network)
 }
 
 func testAccZoneSecondaryTSIG(zoneName, tsigName string) string {
@@ -828,6 +1113,7 @@ func testAccZoneSecondaryTSIG(zoneName, tsigName string) string {
     name = "%s"
     hash = "hmac-sha256"
     key = "Ok1qR5IW1ajVka5cHPEJQIXfLyx5V3PSkFBROAzOn21JumDq6nIpoj6H8rfj5Uo+Ok55ZWQ0Wgrf302fDscHLA=="
+	signed_notifies = false
   }
 }
 `, zoneName, tsigName)
